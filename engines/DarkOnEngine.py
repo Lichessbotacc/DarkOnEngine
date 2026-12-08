@@ -212,18 +212,21 @@ def calculate_think_time(remaining_ms: int, increment_ms: int = 0) -> float:
         5 bis 30 Minuten    3 bis 6 %
         unter 5 Minuten     3 bis 7 %
 
+        unter 20 Sekunden   1,5 bis 3 %
+
     Dazu kommen 85 % des Inkrements. Hoechstens 20 % der Restzeit pro Zug.
     """
     t   = remaining_ms  / 1000.0
     inc = increment_ms  / 1000.0
 
-    if   t > 1800: lo, hi = 0.015, 0.04
+    if   t <   20: lo, hi = 0.015, 0.03
+    elif t > 1800: lo, hi = 0.015, 0.04
     elif t >  300: lo, hi = 0.03,  0.06
     else:          lo, hi = 0.03,  0.07
 
     think = t * rnd.uniform(lo, hi) + inc * 0.85
     think = min(think, t * 0.20)          # Deckel: nie mehr als 20 % der Restzeit
-    return max(0.05, think)
+    return max(0.02, think)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -598,7 +601,7 @@ def negamax(board: chess.Board, depth: int, alpha: int, beta: int,
             continue   # Patt meiden wenn möglich
 
         # Dreifach-Wiederholung mit hoher Strafe, aber nicht sofort überspringen
-        is_rep = board.can_claim_threefold_repetition()
+        is_rep = board.is_repetition(3)   # viel schneller als can_claim_...
         if is_rep:
             board.pop()
             continue   # Wiederholung konsequent vermeiden
@@ -727,9 +730,16 @@ class SearchThread(threading.Thread):
             return 600
         inc = self.winc if self.root_board.turn == chess.WHITE else self.binc
         secs = calculate_think_time(remaining, inc)
-        return int(max(50, secs * 1000))
+        return int(max(20, secs * 1000))
 
     def run(self):
+        # Nur ein legaler Zug → sofort spielen
+        legal = list(self.root_board.legal_moves)
+        if len(legal) == 1:
+            self.best_move = legal[0]
+            print(f"bestmove {legal[0].uci()}", flush=True)
+            return
+
         ms = self.time_remaining_ms()
         self.state.time_limit = ms / 1000.0
         self.state.start_time = time.time()
@@ -834,6 +844,10 @@ class SearchThread(threading.Thread):
                 if (time.time() - self.state.start_time) > self.state.time_limit:
                     break
 
+                # Matt gefunden → nicht weiterrechnen
+                if self.best_score is not None and self.best_score >= 90_000:
+                    break
+
                 depth += 2  # Iterative Vertiefung in 2er-Schritten
 
         except SearchAbort:
@@ -845,8 +859,8 @@ class SearchThread(threading.Thread):
         # ── Besten Zug ausgeben ───────────────────────────────────────────
         move = self.best_move
         if move is None:
-            # Fallback: bester verfügbarer Zug ohne Suche
-            moves = list(self.root_board.legal_moves)
+            # Fallback: bester verfügbarer Zug ohne Suche (ohne Matt in 1 zuzulassen)
+            moves = self.root_moves
             caps  = [m for m in moves if self.root_board.is_capture(m)]
             move  = (max(caps, key=lambda m: mvv_lva_score(self.root_board, m))
                      if caps else (moves[0] if moves else None))
