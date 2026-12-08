@@ -203,29 +203,36 @@ def plan_bonus(board: chess.Board, plan: str) -> int:
 # ═══════════════════════════════════════════════════════════════════════════════
 def calculate_think_time(remaining_ms: int, increment_ms: int = 0) -> float:
     """
-    Bedenkzeit als PROZENTSATZ der aktuellen Restzeit (+ Teil des Inkrements).
-    Je mehr Restzeit, desto kleiner der Prozentsatz - so verbraucht der Bot
-    bei langen Partien nicht schon in den ersten Zuegen die halbe Uhr.
+    Bedenkzeit relativ zur Restzeit. Bei wenig Zeit nimmt sich der Bot
+    prozentual MEHR (aber mit festem Sicherheitspuffer), damit er nicht
+    blitzartig zieht.
 
         Restzeit            Prozent pro Zug
         ueber 30 Minuten    1,5 bis 4 %
         5 bis 30 Minuten    3 bis 6 %
-        unter 5 Minuten     3 bis 7 %
+        1 bis 5 Minuten     4 bis 7 %
+        unter 1 Minute      5 bis 9 %
 
-        unter 20 Sekunden   1,5 bis 3 %
-
-    Dazu kommen 85 % des Inkrements. Hoechstens 20 % der Restzeit pro Zug.
+    Dazu kommen 85 % des Inkrements, eine Mindestdenkzeit (max. 0,8 s)
+    und ein Deckel von 20 % der Restzeit pro Zug.
     """
-    t   = remaining_ms  / 1000.0
-    inc = increment_ms  / 1000.0
+    t   = remaining_ms / 1000.0
+    inc = increment_ms / 1000.0
 
-    if   t <   20: lo, hi = 0.015, 0.03
-    elif t > 1800: lo, hi = 0.015, 0.04
+    if   t > 1800: lo, hi = 0.015, 0.04
     elif t >  300: lo, hi = 0.03,  0.06
-    else:          lo, hi = 0.03,  0.07
+    elif t >   60: lo, hi = 0.04,  0.07
+    else:          lo, hi = 0.05,  0.09
 
     think = t * rnd.uniform(lo, hi) + inc * 0.85
-    think = min(think, t * 0.20)          # Deckel: nie mehr als 20 % der Restzeit
+
+    # Mindestdenkzeit: nie hektisch ziehen, solange noch Luft da ist
+    safety    = 1.0 if t > 10 else 0.4          # Puffer fuer Lag/Overhead
+    min_think = min(0.8, max(0.0, (t - safety) * 0.25))
+    think = max(think, min_think)
+
+    # Deckel: nie mehr als 20 % der Restzeit, und Puffer nie reissen
+    think = min(think, t * 0.20, max(0.02, t - safety))
     return max(0.02, think)
 
 
@@ -841,14 +848,20 @@ class SearchThread(threading.Thread):
                     )
                     sys.stdout.flush()
 
-                if (time.time() - self.state.start_time) > self.state.time_limit:
+                elapsed = time.time() - self.state.start_time
+                if elapsed > self.state.time_limit:
+                    break
+
+                # Nächste Tiefe kostet ca. 3-5x mehr und würde bei knapper
+                # Zeit ohnehin abgebrochen (Ergebnis verworfen) → gar nicht erst starten
+                if elapsed > self.state.time_limit * 0.5:
                     break
 
                 # Matt gefunden → nicht weiterrechnen
                 if self.best_score is not None and self.best_score >= 90_000:
                     break
 
-                depth += 2  # Iterative Vertiefung in 2er-Schritten
+                depth += 1  # Iterative Vertiefung in 1er-Schritten
 
         except SearchAbort:
             pass
