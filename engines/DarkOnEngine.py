@@ -203,30 +203,27 @@ def plan_bonus(board: chess.Board, plan: str) -> int:
 # ═══════════════════════════════════════════════════════════════════════════════
 def calculate_think_time(remaining_ms: int, increment_ms: int = 0) -> float:
     """
-    Berechnet eine menschlich wirkende Bedenkzeit mit Zufalls-Streuung.
-    Berücksichtigt das Inkrement korrekt.
+    Bedenkzeit als PROZENTSATZ der aktuellen Restzeit (+ Teil des Inkrements).
+    Je mehr Restzeit, desto kleiner der Prozentsatz - so verbraucht der Bot
+    bei langen Partien nicht schon in den ersten Zuegen die halbe Uhr.
+
+        Restzeit            Prozent pro Zug
+        ueber 30 Minuten    1,5 bis 4 %
+        5 bis 30 Minuten    3 bis 6 %
+        unter 5 Minuten     3 bis 7 %
+
+    Dazu kommen 85 % des Inkrements. Hoechstens 20 % der Restzeit pro Zug.
     """
     t   = remaining_ms  / 1000.0
     inc = increment_ms  / 1000.0
 
-    # Mit Inkrement: pro Zug kommt `inc` Sekunden zurück
-    if inc > 0:
-        base  = t / 35 + inc * 0.75
-        noise = rnd.uniform(-base * 0.3, base * 0.5)
-        return max(0.05, base + noise)
+    if   t > 1800: lo, hi = 0.015, 0.04
+    elif t >  300: lo, hi = 0.03,  0.06
+    else:          lo, hi = 0.03,  0.07
 
-    # Ohne Inkrement (stufenweise, mit Rauschen)
-    if   t >= 3600: return rnd.uniform( 40, 200)
-    elif t >= 1800: return rnd.uniform( 20, 110)
-    elif t >= 1200: return rnd.uniform( 12,  55)
-    elif t >=  600: return rnd.uniform(  5,  28)
-    elif t >=  420: return rnd.uniform(  5,  20)
-    elif t >=  300: return rnd.uniform(  5,  14)
-    elif t >=  180: return rnd.uniform(  4,  10)
-    elif t >=   60: return rnd.uniform(  3,   8)
-    elif t >=   20: return rnd.uniform(  0.5,   2)
-    elif t >=    5: return rnd.uniform(0.1, 1.5)
-    else:           return rnd.uniform(0.08, 0.2)
+    think = t * rnd.uniform(lo, hi) + inc * 0.85
+    think = min(think, t * 0.20)          # Deckel: nie mehr als 20 % der Restzeit
+    return max(0.05, think)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
